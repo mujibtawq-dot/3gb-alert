@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3gb اليرت — شاشة البث</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      padding: 24px;
+    }
+    #stage.pos-top { align-items: flex-start; }
+    #stage.pos-bottom { align-items: flex-end; }
+    #stage.pos-center { align-items: center; }
+    video {
+      max-width: 100%;
+      max-height: 90%;
+      object-fit: contain;
+      display: none;
+      filter: drop-shadow(0 0 18px rgba(225, 29, 72, 0.35));
+    }
+    video.active {
+      display: block;
+    }
+    #testBar {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      z-index: 50;
+      display: flex;
+      gap: 8px;
+      background: rgba(23, 16, 18, 0.9);
+      border: 1px solid #e11d48;
+      padding: 8px 12px;
+      border-radius: 10px;
+      color: #fda4af;
+      font-size: 12px;
+      pointer-events: auto;
+    }
+    #testBar button {
+      background: #e11d48;
+      color: #fff;
+      border: none;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .hide-ui #testBar { display: none; }
+  </style>
+</head>
+<body>
+  <div id="stage" class="pos-center">
+    <video id="alertVideo" muted playsinline autoplay></video>
+  </div>
+
+  <div id="testBar">
+    <span id="overlayStatus">بانتظار أحداث البث (3gb00)...</span>
+    <button onclick="triggerTestAlert()">تجربة تشغيل</button>
+  </div>
+
+  <script>
+    if (new URLSearchParams(location.search).get("clean") === "1") {
+      document.body.classList.add("hide-ui");
+    }
+
+    const stageEl = document.getElementById("stage");
+    const videoEl = document.getElementById("alertVideo");
+    const statusEl = document.getElementById("overlayStatus");
+    const queue = [];
+    let isPlaying = false;
+    let hideTimer = null;
+
+    function setOverlayStatus(text) {
+      statusEl.textContent = text;
+    }
+
+    function applyPosition(pos) {
+      stageEl.classList.remove("pos-top", "pos-center", "pos-bottom");
+      stageEl.classList.add(`pos-${pos || "center"}`);
+    }
+
+    function enqueueAlert(alertItem) {
+      queue.push(alertItem);
+      processQueue();
+    }
+
+    async function processQueue() {
+      if (isPlaying || queue.length === 0) return;
+      isPlaying = true;
+      const item = queue.shift();
+
+      applyPosition(item.position);
+      clearTimeout(hideTimer);
+      videoEl.muted = true;
+      videoEl.src = item.videoUrl;
+      videoEl.classList.add("active");
+
+      try {
+        await videoEl.play();
+      } catch (e) {
+        console.warn("Autoplay notice:", e);
+      }
+
+      const sec = (Number(item.duration) || 5) * 1000;
+      hideTimer = setTimeout(() => {
+        videoEl.pause();
+        videoEl.classList.remove("active");
+        videoEl.removeAttribute("src");
+        videoEl.load();
+        isPlaying = false;
+        processQueue();
+      }, sec);
+    }
+
+    async function triggerTestAlert() {
+      try {
+        const res = await fetch("/api/test-alert");
+        const data = await res.json();
+        if (data.ok && data.videoUrl) {
+          enqueueAlert(data);
+        } else {
+          setOverlayStatus(data.message || "لا يوجد أمر محفوظ للتجربة.");
+        }
+      } catch (err) {
+        setOverlayStatus("تعذر الاتصال بالخادم.");
+      }
+    }
+
+    const evtSource = new EventSource("/events");
+    evtSource.onopen = () => setOverlayStatus("متصل بالموقع • بانتظار 3gb00");
+    evtSource.onerror = () => setOverlayStatus("إعادة الاتصال بالموقع...");
+    evtSource.onmessage = (e) => {
+      try {
+        const payload = JSON.parse(e.data);
+        if (payload.type === "alert") {
+          enqueueAlert(payload);
+        } else if (payload.type === "tiktok-status") {
+          setOverlayStatus(
+            payload.connected
+              ? `متصل ببث 3gb00 (Room: ${payload.roomId || "نشط"})`
+              : "متصل بالموقع • بانتظار بث 3gb00"
+          );
+        }
+      } catch {}
+    };
+  </script>
+</body>
+</html>

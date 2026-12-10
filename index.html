@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3gb اليرت — لوحة الأوامر</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #0d090a;
+      --card: #171012;
+      --border: #3a181d;
+      --red: #e11d48;
+      --red-hover: #be123c;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+    .container { width: 100%; max-width: 820px; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 18px 22px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--red);
+      box-shadow: 0 0 12px var(--red);
+    }
+    h1 { margin: 0; font-size: 20px; }
+    .sub { font-size: 13px; color: var(--muted); }
+    button {
+      background: var(--red);
+      color: #fff;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    button:hover { background: var(--red-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary {
+      background: #26171a;
+      border: 1px solid var(--border);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      margin-bottom: 18px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0f0a0b;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 14px;
+    }
+    .status {
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      background: #1f1215;
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      color: #fda4af;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .rule-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 10px;
+      background: #120b0d;
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: rgba(225, 29, 72, 0.18);
+      color: #fda4af;
+      margin-left: 8px;
+    }
+    .overlay-link-box {
+      font-size: 12px;
+      color: #fda4af;
+      background: #120b0d;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      word-break: break-all;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">
+        <div class="dot"></div>
+        <div>
+          <h1>3gb اليرت — لوحة التحكم</h1>
+          <div class="sub">القناة: 3gb00 • متصل بـ Google Drive</div>
+        </div>
+      </div>
+      <div>
+        <button id="loginBtn" onclick="connectGoogle()">ربط Google Drive</button>
+        <button id="logoutBtn" class="secondary hidden" onclick="disconnectGoogle()">فصل الحساب</button>
+      </div>
+    </div>
+
+    <div id="statusBox" class="status">
+      <span id="statusText">الحالة: بانتظار تسجيل الدخول بحساب Google Drive...</span>
+      <span id="liveBadge" style="font-size:12px;">بث 3gb00: جاري الفحص...</span>
+    </div>
+
+    <div class="card" style="padding:14px 18px;">
+      <div class="sub" style="margin-bottom:6px;">رابط شاشة البث لـ TikTok Live Studio:</div>
+      <div id="overlayUrlDisplay" class="overlay-link-box"></div>
+    </div>
+
+    <div id="appArea" class="hidden">
+      <div class="card">
+        <h3 style="margin-top:0">إضافة أمر تفاعل جديد</h3>
+        <div class="grid">
+          <div>
+            <label>نوع الحدث في البث</label>
+            <select id="triggerType" onchange="updatePlaceholder()">
+              <option value="join">دخول مستخدم محدد للبث</option>
+              <option value="likes">وصول عدد اللايكات لرقم محدد</option>
+              <option value="gift">إرسال هدية محددة</option>
+            </select>
+          </div>
+          <div>
+            <label id="triggerLabel">اسم المستخدم في تيك توك (بدون @)</label>
+            <input id="triggerValue" type="text" placeholder="مثال: 3gb00" />
+          </div>
+        </div>
+
+        <div class="grid">
+          <div>
+            <label>ملف الفيديو الشفاف (.webm أو .mov)</label>
+            <input id="videoFile" type="file" accept=".webm,.mov,.mp4,video/webm,video/quicktime,video/mp4" />
+          </div>
+          <div>
+            <label>مدة العرض بالثواني</label>
+            <input id="durationSec" type="number" value="5" min="1" max="120" />
+          </div>
+        </div>
+
+        <div class="grid">
+          <div>
+            <label>مكان العرض على الشاشة</label>
+            <select id="positionSelect">
+              <option value="center">وسط الشاشة</option>
+              <option value="top">أعلى الشاشة</option>
+              <option value="bottom">أسفل الشاشة</option>
+            </select>
+          </div>
+          <div>
+            <label>فترة الانتظار بين التكرار (بالثواني - 0 لإلغائها)</label>
+            <input id="cooldownSec" type="number" value="0" min="0" max="3600" />
+          </div>
+        </div>
+
+        <button id="saveRuleBtn" onclick="addRule()">رفع الفيديو وحفظ الأمر في Drive</button>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3 style="margin:0">الأوامر المحفوظة في Google Drive</h3>
+          <button class="secondary" onclick="loadConfig()">تحديث القائمة</button>
+        </div>
+        <div id="rulesList">لا توجد أوامر محفوظة بعد.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CLIENT_ID = "892465459869-grosbokh6q949pdho2leqpl0tq1de1rt.apps.googleusercontent.com";
+    const SCOPES = "https://www.googleapis.com/auth/drive.file";
+    const FOLDER_NAME = "3gb-alert";
+    const CONFIG_NAME = "config.json";
+
+    let tokenClient;
+    let accessToken = null;
+    let appFolderId = null;
+    let configFileId = null;
+    let configData = { channel: "3gb00", rules: [] };
+
+    document.getElementById("overlayUrlDisplay").textContent =
+      `${window.location.origin}/overlay.html?clean=1`;
+
+    function setStatus(msg) {
+      document.getElementById("statusText").textContent = "الحالة: " + msg;
+    }
+
+    function updateLiveBadge(connected, roomId) {
+      const el = document.getElementById("liveBadge");
+      el.textContent = connected
+        ? `بث 3gb00: متصل (Room ${roomId || ""})`
+        : "بث 3gb00: بانتظار بدء البث";
+    }
+
+    async function pollServerStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        if (data.ok) {
+          updateLiveBadge(data.tiktokConnected, data.roomId);
+        }
+      } catch {}
+    }
+
+    setInterval(pollServerStatus, 8000);
+    pollServerStatus();
+
+    function updatePlaceholder() {
+      const type = document.getElementById("triggerType").value;
+      const label = document.getElementById("triggerLabel");
+      const input = document.getElementById("triggerValue");
+      if (type === "join") {
+        label.textContent = "اسم المستخدم في تيك توك (بدون @)";
+        input.placeholder = "مثال: 3gb00";
+      } else if (type === "likes") {
+        label.textContent = "عدد اللايكات المطلوب";
+        input.placeholder = "مثال: 10000";
+      } else {
+        label.textContent = "اسم الهدية";
+        input.placeholder = "مثال: Rose";
+      }
+    }
+
+    window.onload = () => {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: SCOPES,
+        callback: async (resp) => {
+          if (resp.error) {
+            setStatus("خطأ في تسجيل الدخول: " + resp.error);
+            return;
+          }
+          accessToken = resp.access_token;
+          document.getElementById("loginBtn").classList.add("hidden");
+          document.getElementById("logoutBtn").classList.remove("hidden");
+          document.getElementById("appArea").classList.remove("hidden");
+          await initDriveWorkspace();
+        }
+      });
+    };
+
+    function connectGoogle() {
+      tokenClient.requestAccessToken({ prompt: "consent" });
+    }
+
+    function disconnectGoogle() {
+      accessToken = null;
+      document.getElementById("loginBtn").classList.remove("hidden");
+      document.getElementById("logoutBtn").classList.add("hidden");
+      document.getElementById("appArea").classList.add("hidden");
+      setStatus("تم فصل الحساب.");
+    }
+
+    async function driveFetch(url, options = {}) {
+      options.headers = {
+        ...options.headers,
+        Authorization: "Bearer " + accessToken
+      };
+      const res = await fetch(url, options);
+      if (!res.ok) throw new Error(await res.text());
+      return res;
+    }
+
+    async function syncToServer() {
+      try {
+        await fetch("/api/sync-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accessToken, config: configData })
+        });
+      } catch (err) {
+        console.warn("تعذر مزامنة الإعدادات مع الخادم:", err);
+      }
+    }
+
+    async function initDriveWorkspace() {
+      try {
+        setStatus("جاري فحص مجلد 3gb-alert في Google Drive...");
+        const q = encodeURIComponent(`name='${FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+        const searchRes = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+        const searchJson = await searchRes.json();
+
+        if (searchJson.files.length > 0) {
+          appFolderId = searchJson.files[0].id;
+        } else {
+          const createRes = await driveFetch("https://www.googleapis.com/drive/v3/files", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: FOLDER_NAME,
+              mimeType: "application/vnd.google-apps.folder"
+            })
+          });
+          const folder = await createRes.json();
+          appFolderId = folder.id;
+        }
+
+        await loadConfig();
+        setStatus("متصل بنجاح! مجلد 3gb-alert جاهز في Google Drive.");
+      } catch (err) {
+        console.error(err);
+        setStatus("حدث خطأ أثناء تهيئة Drive: " + err.message);
+      }
+    }
+
+    async function loadConfig() {
+      const q = encodeURIComponent(`name='${CONFIG_NAME}' and '${appFolderId}' in parents and trashed=false`);
+      const res = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+      const data = await res.json();
+
+      if (data.files.length > 0) {
+        configFileId = data.files[0].id;
+        const fileRes = await driveFetch(`https://www.googleapis.com/drive/v3/files/${configFileId}?alt=media`);
+        configData = await fileRes.json();
+      } else {
+        await saveConfig();
+      }
+      renderRules();
+      await syncToServer();
+    }
+
+    async function saveConfig() {
+      const metadata = {
+        name: CONFIG_NAME,
+        mimeType: "application/json",
+        ...(configFileId ? {} : { parents: [appFolderId] })
+      };
+
+      const form = new FormData();
+      form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+      form.append("file", new Blob([JSON.stringify(configData, null, 2)], { type: "application/json" }));
+
+      const url = configFileId
+        ? `https://www.googleapis.com/upload/drive/v3/files/${configFileId}?uploadType=multipart`
+        : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart";
+
+      const method = configFileId ? "PATCH" : "POST";
+      const res = await driveFetch(url, { method, body: form });
+      const saved = await res.json();
+      configFileId = saved.id;
+      await syncToServer();
+    }
+
+    async function addRule() {
+      const type = document.getElementById("triggerType").value;
+      const value = document.getElementById("triggerValue").value.trim();
+      const duration = Number(document.getElementById("durationSec").value) || 5;
+      const position = document.getElementById("positionSelect").value || "center";
+      const cooldown = Number(document.getElementById("cooldownSec").value) || 0;
+      const fileInput = document.getElementById("videoFile");
+
+      if (!value || !fileInput.files.length) {
+        alert("يرجى إدخال الشرط واختيار ملف الفيديو أولاً.");
+        return;
+      }
+
+      const btn = document.getElementById("saveRuleBtn");
+      btn.disabled = true;
+      setStatus("جاري رفع الفيديو إلى Google Drive...");
+
+      try {
+        const file = fileInput.files[0];
+        const metadata = { name: file.name, parents: [appFolderId] };
+        const form = new FormData();
+        form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+        form.append("file", file);
+
+        const uploadRes = await driveFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name", {
+          method: "POST",
+          body: form
+        });
+        const uploadedFile = await uploadRes.json();
+
+        configData.rules.push({
+          id: Date.now().toString(),
+          type,
+          value,
+          duration,
+          position,
+          cooldown,
+          fileId: uploadedFile.id,
+          fileName: uploadedFile.name
+        });
+
+        await saveConfig();
+        renderRules();
+        document.getElementById("triggerValue").value = "";
+        fileInput.value = "";
+        setStatus("تم رفع الفيديو وحفظ الأمر بنجاح في Google Drive!");
+      } catch (err) {
+        console.error(err);
+        setStatus("فشل حفظ الأمر: " + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteRule(id) {
+      configData.rules = configData.rules.filter(r => r.id !== id);
+      setStatus("جاري تحديث الأوامر...");
+      await saveConfig();
+      renderRules();
+      setStatus("تم حذف الأمر.");
+    }
+
+    function renderRules() {
+      const list = document.getElementById("rulesList");
+      if (!configData.rules.length) {
+        list.innerHTML = "لا توجد أوامر محفوظة بعد.";
+        return;
+      }
+      const labels = { join: "دخول مستخدم", likes: "وصول لايكات", gift: "هدية" };
+      const posLabels = { center: "وسط", top: "أعلى", bottom: "أسفل" };
+      list.innerHTML = configData.rules.map(r => `
+        <div class="rule-item">
+          <div>
+            <span class="badge">${labels[r.type] || r.type}</span>
+            <strong>${r.value}</strong>
+            <div class="sub" style="margin-top:4px">
+              الملف: ${r.fileName} • المدة: ${r.duration} ثوانٍ • المكان: ${posLabels[r.position] || "وسط"} • الانتظار: ${r.cooldown || 0}ث
+            </div>
+          </div>
+          <button class="secondary" onclick="deleteRule('${r.id}')">حذف</button>
+        </div>
+      `).join("");
+    }
+  </script>
+</body>
+</html>
