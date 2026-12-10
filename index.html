@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>3gb اليرت — لوحة الأوامر</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
       --bg: #0a0506;
@@ -14,7 +15,6 @@
       --red-hover: #be123c;
       --text: #fff5f6;
       --muted: #c99aa2;
-      --ok: #22c55e;
     }
 
     * {
@@ -252,7 +252,6 @@
 </head>
 <body>
   <div class="container">
-    <!-- رأس لوحة التحكم -->
     <section class="card">
       <div class="header-row">
         <div>
@@ -269,13 +268,11 @@
       </div>
     </section>
 
-    <!-- حالة الاتصال وحالة البث -->
     <section class="card status-bar">
-      <div id="driveStatusText">الحالة: جاري التحقق من اتصال Google Drive...</div>
+      <div id="driveStatusText">الحالة: بانتظار تسجيل الدخول بحساب Google Drive...</div>
       <div id="liveStatusText">بث <span dir="ltr">3gb00</span>: جاري الفحص...</div>
     </section>
 
-    <!-- رابط شاشة البث -->
     <section class="card">
       <label for="overlayUrlInput">رابط شاشة البث لـ TikTok Live Studio (اضغط للنسخ):</label>
       <input
@@ -288,7 +285,6 @@
       <div id="copyFeedback" class="toast"></div>
     </section>
 
-    <!-- إضافة أمر تفاعل جديد -->
     <section class="card">
       <h2 style="margin: 0 0 14px; font-size: 1.15rem;">إضافة أمر تفاعل جديد</h2>
       <form id="createAlertForm">
@@ -360,19 +356,26 @@
       </form>
     </section>
 
-    <!-- الأوامر المحفوظة في Google Drive -->
     <section class="card">
       <div class="header-row">
         <h2 style="margin: 0; font-size: 1.15rem;">الأوامر المحفوظة في Google Drive</h2>
         <button type="button" id="refreshAlertsBtn" class="btn">تحديث القائمة</button>
       </div>
       <div id="alertsList" class="alert-list">
-        <div class="alert-sub">جاري تحميل الأوامر...</div>
+        <div class="alert-sub">لا توجد أوامر محفوظة في Google Drive حالياً.</div>
       </div>
     </section>
   </div>
 
   <script>
+    const GOOGLE_CLIENT_ID =
+      "892465459869-grosbokh6q949pdho2leqpl0tq1de1rt.apps.googleusercontent.com";
+    const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+
+    const STORAGE_TOKEN_KEY = "gb3_drive_access_token";
+    const STORAGE_EXPIRY_KEY = "gb3_drive_token_expiry";
+    const STORAGE_CONNECTED_KEY = "gb3_drive_linked";
+
     const eventTypeEl = document.getElementById("eventType");
     const usernameFieldEl = document.getElementById("usernameField");
     const giftNameFieldEl = document.getElementById("giftNameField");
@@ -385,6 +388,122 @@
 
     let savedAlerts = [];
     let ws = null;
+    let tokenClient = null;
+    let silentRefreshTimer = null;
+
+    function getStoredToken() {
+      const token = localStorage.getItem(STORAGE_TOKEN_KEY) || "";
+      const expiry = Number(localStorage.getItem(STORAGE_EXPIRY_KEY) || "0");
+      if (!token) return "";
+      if (expiry && Date.now() > expiry - 30000) {
+        return "";
+      }
+      return token;
+    }
+
+    function saveTokenSession(accessToken, expiresInSec = 3600) {
+      const expiryTime = Date.now() + Number(expiresInSec || 3600) * 1000;
+      localStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
+      localStorage.setItem(STORAGE_EXPIRY_KEY, String(expiryTime));
+      localStorage.setItem(STORAGE_CONNECTED_KEY, "1");
+      scheduleSilentRefresh(Number(expiresInSec || 3600));
+    }
+
+    function clearTokenSession(revokeToken = false) {
+      const existingToken = localStorage.getItem(STORAGE_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_EXPIRY_KEY);
+      localStorage.removeItem(STORAGE_CONNECTED_KEY);
+      if (silentRefreshTimer) {
+        clearTimeout(silentRefreshTimer);
+        silentRefreshTimer = null;
+      }
+      if (
+        revokeToken &&
+        existingToken &&
+        window.google &&
+        window.google.accounts &&
+        window.google.accounts.oauth2
+      ) {
+        window.google.accounts.oauth2.revoke(existingToken, () => {});
+      }
+    }
+
+    function updateDriveUI() {
+      const isLinked = localStorage.getItem(STORAGE_CONNECTED_KEY) === "1";
+      const validToken = Boolean(getStoredToken());
+      const statusEl = document.getElementById("driveStatusText");
+      const authBtn = document.getElementById("googleAuthBtn");
+
+      if (validToken) {
+        statusEl.textContent = "الحالة: متصل بنجاح! مجلد 3gb-alert جاهز في Google Drive.";
+        authBtn.textContent = "فصل الحساب";
+      } else if (isLinked) {
+        statusEl.textContent = "الحالة: متصل بحساب Google Drive (جاري تحديث الجلسة تلقائياً)...";
+        authBtn.textContent = "فصل الحساب";
+      } else {
+        statusEl.textContent = "الحالة: بانتظار تسجيل الدخول بحساب Google Drive...";
+        authBtn.textContent = "ربط Google Drive";
+      }
+    }
+
+    function scheduleSilentRefresh(expiresInSec) {
+      if (silentRefreshTimer) clearTimeout(silentRefreshTimer);
+      const refreshInMs = Math.max((Number(expiresInSec || 3600) - 180) * 1000, 15000);
+      silentRefreshTimer = setTimeout(() => {
+        if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1" && tokenClient) {
+          try {
+            tokenClient.requestAccessToken({ prompt: "none" });
+          } catch (_) {}
+        }
+      }, refreshInMs);
+    }
+
+    function initGoogleTokenClient() {
+      if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+        return false;
+      }
+      tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: DRIVE_SCOPE,
+        callback: (tokenResponse) => {
+          if (tokenResponse && tokenResponse.access_token) {
+            saveTokenSession(tokenResponse.access_token, tokenResponse.expires_in);
+            updateDriveUI();
+            formFeedbackEl.textContent = "تم ربط حساب Google Drive وحفظ الجلسة بنجاح.";
+          } else if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1") {
+            updateDriveUI();
+          } else {
+            formFeedbackEl.textContent = "تعذر إتمام تسجيل الدخول عبر النافذة المنبثقة.";
+          }
+        }
+      });
+      return true;
+    }
+
+    function ensureGoogleDriveToken(interactive = true) {
+      return new Promise((resolve) => {
+        const current = getStoredToken();
+        if (current) {
+          resolve(current);
+          return;
+        }
+        if (!tokenClient && !initGoogleTokenClient()) {
+          resolve("");
+          return;
+        }
+        const prevCallback = tokenClient.callback;
+        tokenClient.callback = (resp) => {
+          if (typeof prevCallback === "function") prevCallback(resp);
+          resolve(resp && resp.access_token ? resp.access_token : "");
+        };
+        try {
+          tokenClient.requestAccessToken({ prompt: interactive ? "" : "none" });
+        } catch (_) {
+          resolve("");
+        }
+      });
+    }
 
     function updateEventFields() {
       const type = eventTypeEl.value;
@@ -520,25 +639,14 @@
 
     async function loadAlerts() {
       try {
-        const res = await fetch("/api/alerts");
+        const token = getStoredToken();
+        const res = await fetch("/api/alerts", {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
         if (!res.ok) return;
         const data = await res.json();
         savedAlerts = Array.isArray(data) ? data : data.alerts || [];
         renderAlerts(savedAlerts);
-      } catch (_) {}
-    }
-
-    async function loadStatus() {
-      try {
-        const res = await fetch("/api/status");
-        if (!res.ok) return;
-        const data = await res.json();
-        document.getElementById("driveStatusText").textContent =
-          data.driveConnected
-            ? "الحالة: متصل بنجاح! مجلد 3gb-alert جاهز في Google Drive."
-            : "الحالة: بانتظار تسجيل الدخول بحساب Google Drive...";
-        document.getElementById("googleAuthBtn").textContent =
-          data.driveConnected ? "فصل الحساب" : "ربط Google Drive";
       } catch (_) {}
     }
 
@@ -557,12 +665,18 @@
 
     document.getElementById("createAlertForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      formFeedbackEl.textContent = "جاري رفع الملف وحفظ الأمر...";
+      formFeedbackEl.textContent = "جاري التحقق من الجلسة ورفع الملف...";
 
+      const token = await ensureGoogleDriveToken(true);
       const formData = new FormData(e.currentTarget);
+      if (token) {
+        formData.append("accessToken", token);
+      }
+
       try {
         const res = await fetch("/api/alerts", {
           method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: formData
         });
         const result = await res.json().catch(() => ({}));
@@ -581,13 +695,33 @@
 
     document.getElementById("refreshAlertsBtn").addEventListener("click", loadAlerts);
 
-    document.getElementById("googleAuthBtn").addEventListener("click", () => {
-      location.href = "/auth/google";
+    document.getElementById("googleAuthBtn").addEventListener("click", async () => {
+      const isLinked = localStorage.getItem(STORAGE_CONNECTED_KEY) === "1";
+      if (isLinked) {
+        clearTokenSession(true);
+        updateDriveUI();
+        formFeedbackEl.textContent = "تم فصل حساب Google Drive.";
+        return;
+      }
+      await ensureGoogleDriveToken(true);
     });
 
-    connectWebSocket();
-    loadStatus();
-    loadAlerts();
+    window.addEventListener("load", () => {
+      updateDriveUI();
+      connectWebSocket();
+      loadAlerts();
+
+      const tryInit = () => {
+        if (initGoogleTokenClient()) {
+          if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1" && !getStoredToken()) {
+            ensureGoogleDriveToken(false).then(() => updateDriveUI());
+          }
+        } else {
+          setTimeout(tryInit, 300);
+        }
+      };
+      tryInit();
+    });
   </script>
 </body>
 </html>
