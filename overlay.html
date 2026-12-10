@@ -5,159 +5,146 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>3gb اليرت — شاشة البث</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
+      margin: 0;
+      padding: 0;
       width: 100%;
       height: 100%;
-      background: transparent;
       overflow: hidden;
-      font-family: system-ui, -apple-system, sans-serif;
+      background: transparent;
     }
+
     #stage {
       position: relative;
       width: 100vw;
       height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
       pointer-events: none;
-      padding: 24px;
     }
-    #stage.pos-top { align-items: flex-start; }
-    #stage.pos-bottom { align-items: flex-end; }
-    #stage.pos-center { align-items: center; }
-    video {
-      max-width: 100%;
-      max-height: 90%;
-      object-fit: contain;
+
+    .alert-box {
+      position: absolute;
       display: none;
-      filter: drop-shadow(0 0 18px rgba(225, 29, 72, 0.35));
+      max-width: 85vw;
+      max-height: 85vh;
     }
-    video.active {
+
+    .pos-center {
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    .pos-top {
+      top: 6%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .pos-bottom {
+      bottom: 6%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .pos-top-left {
+      top: 6%;
+      left: 4%;
+    }
+
+    .pos-top-right {
+      top: 6%;
+      right: 4%;
+    }
+
+    video {
       display: block;
+      max-width: 100%;
+      max-height: 80vh;
+      background: transparent;
     }
-    #testBar {
-      position: fixed;
-      bottom: 14px;
-      right: 14px;
-      z-index: 50;
-      display: flex;
-      gap: 8px;
-      background: rgba(23, 16, 18, 0.9);
-      border: 1px solid #e11d48;
-      padding: 8px 12px;
-      border-radius: 10px;
-      color: #fda4af;
-      font-size: 12px;
-      pointer-events: auto;
-    }
-    #testBar button {
-      background: #e11d48;
-      color: #fff;
-      border: none;
-      padding: 5px 10px;
-      border-radius: 7px;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .hide-ui #testBar { display: none; }
   </style>
 </head>
 <body>
-  <div id="stage" class="pos-center">
-    <video id="alertVideo" muted playsinline autoplay></video>
-  </div>
-
-  <div id="testBar">
-    <span id="overlayStatus">بانتظار أحداث البث (3gb00)...</span>
-    <button onclick="triggerTestAlert()">تجربة تشغيل</button>
+  <div id="stage">
+    <div id="alertBox" class="alert-box pos-center">
+      <video id="alertVideo" autoplay playsinline></video>
+    </div>
   </div>
 
   <script>
-    if (new URLSearchParams(location.search).get("clean") === "1") {
-      document.body.classList.add("hide-ui");
-    }
-
-    const stageEl = document.getElementById("stage");
-    const videoEl = document.getElementById("alertVideo");
-    const statusEl = document.getElementById("overlayStatus");
-    const queue = [];
-    let isPlaying = false;
+    const alertBox = document.getElementById("alertBox");
+    const alertVideo = document.getElementById("alertVideo");
     let hideTimer = null;
 
-    function setOverlayStatus(text) {
-      statusEl.textContent = text;
+    function clearAlertStage() {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      alertBox.style.display = "none";
+      alertVideo.pause();
+      alertVideo.removeAttribute("src");
+      alertVideo.load();
     }
 
-    function applyPosition(pos) {
-      stageEl.classList.remove("pos-top", "pos-center", "pos-bottom");
-      stageEl.classList.add(`pos-${pos || "center"}`);
+    function resolveVideoSrc(alertObj) {
+      if (!alertObj) return "";
+      if (alertObj.videoUrl) return alertObj.videoUrl;
+      if (alertObj.fileUrl) return alertObj.fileUrl;
+      if (alertObj.driveFileId) {
+        return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(alertObj.driveFileId)}?alt=media`;
+      }
+      if (alertObj.fileName) {
+        return `/${encodeURIComponent(alertObj.fileName)}`;
+      }
+      return "";
     }
 
-    function enqueueAlert(alertItem) {
-      queue.push(alertItem);
-      processQueue();
-    }
+    function showAlert(alertObj) {
+      if (!alertObj) return;
+      clearAlertStage();
 
-    async function processQueue() {
-      if (isPlaying || queue.length === 0) return;
-      isPlaying = true;
-      const item = queue.shift();
+      const posClass = "pos-" + (alertObj.position || "center");
+      alertBox.className = `alert-box ${posClass}`;
 
-      applyPosition(item.position);
-      clearTimeout(hideTimer);
-      videoEl.muted = true;
-      videoEl.src = item.videoUrl;
-      videoEl.classList.add("active");
+      const src = resolveVideoSrc(alertObj);
+      alertVideo.muted = false;
+      alertVideo.volume = 1.0;
 
-      try {
-        await videoEl.play();
-      } catch (e) {
-        console.warn("Autoplay notice:", e);
+      if (src) {
+        alertVideo.src = src;
+        alertVideo.play().catch(() => {});
       }
 
-      const sec = (Number(item.duration) || 5) * 1000;
+      alertBox.style.display = "block";
+
+      const durationMs = Math.max(Number(alertObj.durationSec || 5), 1) * 1000;
       hideTimer = setTimeout(() => {
-        videoEl.pause();
-        videoEl.classList.remove("active");
-        videoEl.removeAttribute("src");
-        videoEl.load();
-        isPlaying = false;
-        processQueue();
-      }, sec);
+        clearAlertStage();
+      }, durationMs);
     }
 
-    async function triggerTestAlert() {
-      try {
-        const res = await fetch("/api/test-alert");
-        const data = await res.json();
-        if (data.ok && data.videoUrl) {
-          enqueueAlert(data);
-        } else {
-          setOverlayStatus(data.message || "لا يوجد أمر محفوظ للتجربة.");
-        }
-      } catch (err) {
-        setOverlayStatus("تعذر الاتصال بالخادم.");
-      }
+    function connectOverlaySocket() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const socket = new WebSocket(`${proto}//${location.host}`);
+
+      socket.addEventListener("message", (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.type === "alert" && payload.alert) {
+            showAlert(payload.alert);
+          } else if (payload.type === "hideAlert") {
+            clearAlertStage();
+          }
+        } catch (_) {}
+      });
+
+      socket.addEventListener("close", () => {
+        setTimeout(connectOverlaySocket, 3000);
+      });
     }
 
-    const evtSource = new EventSource("/events");
-    evtSource.onopen = () => setOverlayStatus("متصل بالموقع • بانتظار 3gb00");
-    evtSource.onerror = () => setOverlayStatus("إعادة الاتصال بالموقع...");
-    evtSource.onmessage = (e) => {
-      try {
-        const payload = JSON.parse(e.data);
-        if (payload.type === "alert") {
-          enqueueAlert(payload);
-        } else if (payload.type === "tiktok-status") {
-          setOverlayStatus(
-            payload.connected
-              ? `متصل ببث 3gb00 (Room: ${payload.roomId || "نشط"})`
-              : "متصل بالموقع • بانتظار بث 3gb00"
-          );
-        }
-      } catch {}
-    };
+    connectOverlaySocket();
   </script>
 </body>
 </html>
