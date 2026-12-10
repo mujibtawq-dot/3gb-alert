@@ -2,10 +2,16 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
-const { WebcastPushConnection } = require("tiktok-live-connector");
+const tiktokPkg = require("tiktok-live-connector");
 
 const PORT = process.env.PORT || 3000;
 const TIKTOK_USERNAME = process.env.TIKTOK_USERNAME || "3gb00";
+
+const TikTokClient =
+  tiktokPkg.WebcastPushConnection ||
+  tiktokPkg.TikTokLiveConnection ||
+  tiktokPkg.default ||
+  tiktokPkg;
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -66,7 +72,7 @@ function broadcastAlert(payload) {
 let tiktokConnection = null;
 let reconnectTimer = null;
 
-function scheduleReconnect(delayMs = 15000) {
+function scheduleReconnect(delayMs = 20000) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -77,70 +83,92 @@ function scheduleReconnect(delayMs = 15000) {
 function startTikTokListener() {
   if (!TIKTOK_USERNAME) return;
 
+  if (typeof TikTokClient !== "function") {
+    console.warn(
+      "TikTok connector export not a constructor. Available keys:",
+      Object.keys(tiktokPkg || {})
+    );
+    return;
+  }
+
   try {
     if (tiktokConnection && typeof tiktokConnection.disconnect === "function") {
       tiktokConnection.disconnect();
     }
   } catch (_) {}
 
-  tiktokConnection = new WebcastPushConnection(TIKTOK_USERNAME, {
-    processInitialData: false,
-    enableExtendedGiftInfo: true
-  });
+  try {
+    tiktokConnection = new TikTokClient(TIKTOK_USERNAME, {
+      processInitialData: false,
+      enableExtendedGiftInfo: true
+    });
+  } catch (err) {
+    console.warn("Failed to initialize TikTok client:", err.message || err);
+    scheduleReconnect(20000);
+    return;
+  }
 
-  tiktokConnection
-    .connect()
-    .then((state) => {
-      console.log(`Connected to TikTok LIVE @${TIKTOK_USERNAME} (roomId: ${state.roomId})`);
-    })
-    .catch((err) => {
-      console.warn(`TikTok LIVE @${TIKTOK_USERNAME} not live or unreachable yet:`, err.message || err);
-      scheduleReconnect(20000);
+  if (typeof tiktokConnection.connect === "function") {
+    tiktokConnection
+      .connect()
+      .then((state) => {
+        const roomId = state && state.roomId ? state.roomId : "unknown";
+        console.log(`Connected to TikTok LIVE @${TIKTOK_USERNAME} (roomId: ${roomId})`);
+      })
+      .catch((err) => {
+        console.warn(
+          `TikTok LIVE @${TIKTOK_USERNAME} not live or unreachable yet:`,
+          err && err.message ? err.message : err
+        );
+        scheduleReconnect(20000);
+      });
+  }
+
+  if (typeof tiktokConnection.on === "function") {
+    tiktokConnection.on("disconnected", () => {
+      console.warn(`Disconnected from TikTok LIVE @${TIKTOK_USERNAME}, retrying...`);
+      scheduleReconnect(15000);
     });
 
-  tiktokConnection.on("disconnected", () => {
-    console.warn(`Disconnected from TikTok LIVE @${TIKTOK_USERNAME}, retrying...`);
-    scheduleReconnect(15000);
-  });
-
-  tiktokConnection.on("error", (err) => {
-    console.warn("TikTok listener warning:", err.message || err);
-  });
-
-  tiktokConnection.on("member", (data) => {
-    broadcastAlert({
-      type: "join",
-      username: data.uniqueId,
-      nickname: data.nickname
+    tiktokConnection.on("error", (err) => {
+      console.warn("TikTok listener warning:", err && err.message ? err.message : err);
     });
-  });
 
-  tiktokConnection.on("like", (data) => {
-    broadcastAlert({
-      type: "like",
-      username: data.uniqueId,
-      likeCount: data.likeCount,
-      totalLikeCount: data.totalLikeCount
+    tiktokConnection.on("member", (data) => {
+      broadcastAlert({
+        type: "join",
+        username: data.uniqueId,
+        nickname: data.nickname
+      });
     });
-  });
 
-  tiktokConnection.on("gift", (data) => {
-    if (data.giftType === 1 && !data.repeatEnd) return;
-    broadcastAlert({
-      type: "gift",
-      username: data.uniqueId,
-      giftName: data.giftName,
-      repeatCount: data.repeatCount || 1
+    tiktokConnection.on("like", (data) => {
+      broadcastAlert({
+        type: "like",
+        username: data.uniqueId,
+        likeCount: data.likeCount,
+        totalLikeCount: data.totalLikeCount
+      });
     });
-  });
 
-  tiktokConnection.on("follow", (data) => {
-    broadcastAlert({
-      type: "follow",
-      username: data.uniqueId,
-      nickname: data.nickname
+    tiktokConnection.on("gift", (data) => {
+      if (data.giftType === 1 && !data.repeatEnd) return;
+      broadcastAlert({
+        type: "gift",
+        username: data.uniqueId,
+        giftName: data.giftName,
+        repeatCount: data.repeatCount || 1
+      });
     });
-  });
+
+    tiktokConnection.on("follow", (data) => {
+      broadcastAlert({
+        type: "follow",
+        username: data.uniqueId,
+        nickname: data.nickname
+      });
+    });
+  }
 }
 
 server.on("error", (err) => {
