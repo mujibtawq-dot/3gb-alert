@@ -371,6 +371,8 @@
     const GOOGLE_CLIENT_ID =
       "892465459869-grosbokh6q949pdho2leqpl0tq1de1rt.apps.googleusercontent.com";
     const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+    const DRIVE_FOLDER_NAME = "3gb-alert";
+    const COMMANDS_FILE_NAME = "3gb-alert-commands.json";
 
     const STORAGE_TOKEN_KEY = "gb3_drive_access_token";
     const STORAGE_EXPIRY_KEY = "gb3_drive_token_expiry";
@@ -387,6 +389,8 @@
     const overlayUrlInput = document.getElementById("overlayUrlInput");
 
     let savedAlerts = [];
+    let commandsFileId = null;
+    let folderCacheId = null;
     let ws = null;
     let tokenClient = null;
     let silentRefreshTimer = null;
@@ -395,9 +399,7 @@
       const token = localStorage.getItem(STORAGE_TOKEN_KEY) || "";
       const expiry = Number(localStorage.getItem(STORAGE_EXPIRY_KEY) || "0");
       if (!token) return "";
-      if (expiry && Date.now() > expiry - 30000) {
-        return "";
-      }
+      if (expiry && Date.now() > expiry - 30000) return "";
       return token;
     }
 
@@ -411,6 +413,8 @@
 
     function clearTokenSession(revokeToken = false) {
       const existingToken = localStorage.getItem(STORAGE_TOKEN_KEY);
+      folderCacheId = null;
+      commandsFileId = null;
       localStorage.removeItem(STORAGE_TOKEN_KEY);
       localStorage.removeItem(STORAGE_EXPIRY_KEY);
       localStorage.removeItem(STORAGE_CONNECTED_KEY);
@@ -466,10 +470,11 @@
       tokenClient = window.google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: DRIVE_SCOPE,
-        callback: (tokenResponse) => {
+        callback: async (tokenResponse) => {
           if (tokenResponse && tokenResponse.access_token) {
             saveTokenSession(tokenResponse.access_token, tokenResponse.expires_in);
             updateDriveUI();
+            await loadAlerts();
             formFeedbackEl.textContent = "تم ربط حساب Google Drive وحفظ الجلسة بنجاح.";
           } else if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1") {
             updateDriveUI();
@@ -493,8 +498,8 @@
           return;
         }
         const prevCallback = tokenClient.callback;
-        tokenClient.callback = (resp) => {
-          if (typeof prevCallback === "function") prevCallback(resp);
+        tokenClient.callback = async (resp) => {
+          if (typeof prevCallback === "function") await prevCallback(resp);
           resolve(resp && resp.access_token ? resp.access_token : "");
         };
         try {
@@ -503,6 +508,129 @@
           resolve("");
         }
       });
+    }
+
+    async function getOrCreateDriveFolder(token) {
+      if (folderCacheId) return folderCacheId;
+      const q = encodeURIComponent(
+        `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+      );
+      const searchRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const searchData = await searchRes.json();
+      if (searchData.files && searchData.files.length > 0) {
+        folderCacheId = searchData.files[0].id;
+        return folderCacheId;
+      }
+
+      const createRes = await fetch("https://www.googleapis.com/drive/v3/files", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          name: DRIVE_FOLDER_NAME,
+          mimeType: "application/vnd.google-apps.folder"
+        })
+      });
+      const created = await createRes.json();
+      folderCacheId = created.id;
+      return folderCacheId;
+    }
+
+    async function uploadVideoToDrive(token, folderId, file) {
+      const metadata = {
+        name: file.name,
+        parents: [folderId]
+      };
+      const form = new FormData();
+      form.append(
+        "metadata",
+        new Blob([JSON.stringify(metadata)], { type: "application/json" })
+      );
+      form.append("file", file);
+
+      const uploadRes = await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webContentLink",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form
+        }
+      );
+      if (!uploadRes.ok) {
+        throw new Error("تعذر رفع ملف الفيديو إلى Google Drive.");
+      }
+      return uploadRes.json();
+    }
+
+    async function saveCommandsFileToDrive(token, folderId, alertsArray) {
+      const jsonBlob = new Blob([JSON.stringify(alertsArray, null, 2)], {
+        type: "application/json"
+      });
+
+      if (commandsFileId) {
+        const patchRes = await fetch(
+          `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(commandsFileId)}?uploadType=media`,
+          {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: jsonBlob
+          }
+        );
+        if (patchRes.ok) return;
+      }
+
+      const metadata = {
+        name: COMMANDS_FILE_NAME,
+        parents: [folderId]
+      };
+      const form = new FormData();
+      form.append(
+        "metadata",
+        new Blob([JSON.stringify(metadata)], { type: "application/json" })
+      );
+      form.append("file", jsonBlob);
+
+      const createRes = await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form
+        }
+      );
+      const created = await createRes.json();
+      commandsFileId = created.id;
+    }
+
+    async function loadAlertsFromDrive(token) {
+      const folderId = await getOrCreateDriveFolder(token);
+      const q = encodeURIComponent(
+        `name='${COMMANDS_FILE_NAME}' and '${folderId}' in parents and trashed=false`
+      );
+      const listRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const listData = await listRes.json();
+      if (!listData.files || listData.files.length === 0) {
+        return [];
+      }
+      commandsFileId = listData.files[0].id;
+      const contentRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(commandsFileId)}?alt=media`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!contentRes.ok) return [];
+      const parsed = await contentRes.json().catch(() => []);
+      return Array.isArray(parsed) ? parsed : [];
     }
 
     function updateEventFields() {
@@ -614,9 +742,6 @@
           const id = decodeURIComponent(btn.getAttribute("data-id") || "");
           const alertObj = savedAlerts.find((a) => String(a.id) === id);
           sendWsPayload({ type: "testAlert", alertId: id, alert: alertObj });
-          try {
-            await fetch(`/api/alerts/${encodeURIComponent(id)}/test`, { method: "POST" });
-          } catch (_) {}
           formFeedbackEl.textContent = "تم إرسال تجربة الأليرت إلى شاشة البث (مع الصوت).";
         });
       });
@@ -625,11 +750,16 @@
         btn.addEventListener("click", async () => {
           const id = decodeURIComponent(btn.getAttribute("data-id") || "");
           try {
-            const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, { method: "DELETE" });
-            if (res.ok) {
-              await loadAlerts();
-              formFeedbackEl.textContent = "تم حذف الأمر من Google Drive.";
+            const token = await ensureGoogleDriveToken(true);
+            if (!token) {
+              formFeedbackEl.textContent = "يرجى ربط حساب Google Drive أولاً.";
+              return;
             }
+            const folderId = await getOrCreateDriveFolder(token);
+            savedAlerts = savedAlerts.filter((a) => String(a.id) !== id);
+            await saveCommandsFileToDrive(token, folderId, savedAlerts);
+            renderAlerts(savedAlerts);
+            formFeedbackEl.textContent = "تم حذف الأمر وتحديث ملف الأوامر في Google Drive.";
           } catch (err) {
             formFeedbackEl.textContent = "تعذر حذف الأمر: " + (err.message || err);
           }
@@ -638,26 +768,28 @@
     }
 
     async function loadAlerts() {
+      const token = getStoredToken();
+      if (!token) return;
       try {
-        const token = getStoredToken();
-        const res = await fetch("/api/alerts", {
-          headers: token ? { Authorization: `Bearer ${token}` } : {}
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        savedAlerts = Array.isArray(data) ? data : data.alerts || [];
+        savedAlerts = await loadAlertsFromDrive(token);
         renderAlerts(savedAlerts);
       } catch (_) {}
     }
 
     document.getElementById("previewDraftBtn").addEventListener("click", () => {
+      const fileInput = document.getElementById("videoFile");
+      const localVideoUrl =
+        fileInput && fileInput.files && fileInput.files[0]
+          ? URL.createObjectURL(fileInput.files[0])
+          : "";
       const draft = {
         eventType: eventTypeEl.value,
         targetUsername: document.getElementById("targetUsername").value.trim(),
         giftName: giftNameInput.value.trim(),
         minCount: Number(document.getElementById("minCount").value || 1),
         durationSec: Number(document.getElementById("durationSec").value || 5),
-        position: document.getElementById("position").value
+        position: document.getElementById("position").value,
+        videoUrl: localVideoUrl
       };
       sendWsPayload({ type: "testAlert", alert: draft });
       formFeedbackEl.textContent = "تم إرسال معاينة سريعة لشاشة البث.";
@@ -665,31 +797,50 @@
 
     document.getElementById("createAlertForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      formFeedbackEl.textContent = "جاري التحقق من الجلسة ورفع الملف...";
+      formFeedbackEl.textContent = "جاري التحقق من الجلسة ورفع الملف إلى Google Drive...";
 
       const token = await ensureGoogleDriveToken(true);
-      const formData = new FormData(e.currentTarget);
-      if (token) {
-        formData.append("accessToken", token);
+      if (!token) {
+        formFeedbackEl.textContent = "يرجى ربط حساب Google Drive أولاً.";
+        return;
       }
 
+      const fileInput = document.getElementById("videoFile");
+      const selectedFile = fileInput && fileInput.files ? fileInput.files[0] : null;
+
       try {
-        const res = await fetch("/api/alerts", {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData
-        });
-        const result = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          formFeedbackEl.textContent = result.error || "تعذر حفظ الأمر.";
-          return;
+        const folderId = await getOrCreateDriveFolder(token);
+        let uploadedFileId = "";
+        let uploadedFileName = selectedFile ? selectedFile.name : "alert.mov";
+
+        if (selectedFile) {
+          const uploaded = await uploadVideoToDrive(token, folderId, selectedFile);
+          uploadedFileId = uploaded.id || "";
+          uploadedFileName = uploaded.name || selectedFile.name;
         }
+
+        const newAlert = {
+          id: "alert_" + Date.now(),
+          eventType: eventTypeEl.value,
+          targetUsername: document.getElementById("targetUsername").value.trim(),
+          giftName: giftNameInput.value.trim(),
+          minCount: Number(document.getElementById("minCount").value || 1),
+          durationSec: Number(document.getElementById("durationSec").value || 5),
+          position: document.getElementById("position").value,
+          cooldownSec: Number(document.getElementById("cooldownSec").value || 0),
+          fileName: uploadedFileName,
+          driveFileId: uploadedFileId
+        };
+
+        savedAlerts.unshift(newAlert);
+        await saveCommandsFileToDrive(token, folderId, savedAlerts);
+        renderAlerts(savedAlerts);
+
         e.currentTarget.reset();
         updateEventFields();
-        await loadAlerts();
-        formFeedbackEl.textContent = "تم رفع الفيديو وحفظ الأمر في Google Drive بنجاح.";
+        formFeedbackEl.textContent = "تم رفع الفيديو وحفظ الأمر في مجلد 3gb-alert على Google Drive بنجاح.";
       } catch (err) {
-        formFeedbackEl.textContent = "حدث خطأ أثناء الحفظ: " + (err.message || err);
+        formFeedbackEl.textContent = "تعذر حفظ الأمر: " + (err.message || err);
       }
     });
 
@@ -709,12 +860,16 @@
     window.addEventListener("load", () => {
       updateDriveUI();
       connectWebSocket();
-      loadAlerts();
 
       const tryInit = () => {
         if (initGoogleTokenClient()) {
-          if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1" && !getStoredToken()) {
-            ensureGoogleDriveToken(false).then(() => updateDriveUI());
+          if (getStoredToken()) {
+            loadAlerts();
+          } else if (localStorage.getItem(STORAGE_CONNECTED_KEY) === "1") {
+            ensureGoogleDriveToken(false).then((tok) => {
+              updateDriveUI();
+              if (tok) loadAlerts();
+            });
           }
         } else {
           setTimeout(tryInit, 300);
@@ -725,3 +880,4 @@
   </script>
 </body>
 </html>
+```[cite: 15]؟
